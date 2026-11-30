@@ -5,6 +5,8 @@ from app.core.config import settings
 from app.db.session import init_db, close_db
 from app.api.v1.resumes import router as resumes_router
 from app.api.v1.matches import router as matches_router
+from app.api.v1.agent import router as agent_router
+
 
 
 @asynccontextmanager
@@ -34,6 +36,8 @@ app.add_middleware(
 
 app.include_router(resumes_router, prefix=settings.API_V1_STR)
 app.include_router(matches_router, prefix=settings.API_V1_STR)
+app.include_router(agent_router, prefix=settings.API_V1_STR)
+
 
 
 @app.get("/health", tags=["Health"])

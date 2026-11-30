@@ -58,6 +58,59 @@ class BackendAPIClient:
             raise RuntimeError(f"Error {resp.status_code}: {error_detail}")
         return resp.json()
 
+    # ─────────────────────────────────────────────────────────────────────────
+    # Phase 2 Agentic API Helpers
+    # ─────────────────────────────────────────────────────────────────────────
+
+    def discover_jobs(
+        self,
+        resume_id: Optional[str] = None,
+        target_role: str = "AI Engineer",
+        location: str = "Remote",
+        remote_only: bool = False,
+        limit: int = 5,
+    ) -> Dict[str, Any]:
+        payload = {
+            "resume_id": resume_id,
+            "target_role": target_role,
+            "location": location,
+            "remote_only": remote_only,
+            "limit": limit,
+        }
+        return self.post("/agent/discover-jobs", json=payload, timeout=45)
+
+    def prepare_application(
+        self,
+        resume_id: str,
+        job_id: str,
+        user_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        payload = {
+            "resume_id": resume_id,
+            "job_id": job_id,
+            "user_id": user_id,
+        }
+        return self.post("/agent/prepare-application", json=payload, timeout=60)
+
+    def approve_application(
+        self,
+        application_id: str,
+        approval_token: str,
+    ) -> Dict[str, Any]:
+        payload = {
+            "application_id": application_id,
+            "approval_token": approval_token,
+        }
+        return self.post("/agent/approve-application", json=payload, timeout=30)
+
+    def list_applications(self, status_filter: Optional[str] = None) -> Dict[str, Any]:
+        params = {"status_filter": status_filter} if status_filter else None
+        return self.get("/agent/applications", params=params, timeout=15)
+
+    def list_notifications(self, limit: int = 20) -> Dict[str, Any]:
+        return self.get("/agent/notifications", params={"limit": limit}, timeout=15)
+
+
 
 # Alias for backward and forward compatibility
 APIClient = BackendAPIClient
