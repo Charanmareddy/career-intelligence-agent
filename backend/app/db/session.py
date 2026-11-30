@@ -7,6 +7,7 @@ Supports both PostgreSQL (+asyncpg) and SQLite (+aiosqlite) with automatic local
 
 import logging
 from typing import AsyncGenerator
+from contextlib import asynccontextmanager
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -55,6 +56,26 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             raise
         finally:
             await session.close()
+
+
+@asynccontextmanager
+async def get_db_context() -> AsyncGenerator[AsyncSession, None]:
+    """
+    Async context manager for non-HTTP background tasks, MCP servers, and agent nodes.
+    Usage:
+        async with get_db_context() as session:
+            ...
+    """
+    async with AsyncSessionLocal() as session:
+        try:
+            yield session
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
+        finally:
+            await session.close()
+
 
 
 async def init_db() -> None:

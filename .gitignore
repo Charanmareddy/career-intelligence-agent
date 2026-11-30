@@ -36,8 +36,11 @@ temp/
 # Private Storage & Uploaded Resumes
 storage/resumes/*
 !storage/resumes/.gitkeep
+storage/generated_documents/*
+!storage/generated_documents/.gitkeep
 storage/*.db
 *.db
+
 
 
 # Generated datasets and model artifacts
