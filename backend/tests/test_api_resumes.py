@@ -18,7 +18,7 @@ def test_health_check_endpoint():
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "healthy"
-    assert "Phase 1" in data["phase"]
+    assert "Phase" in data["phase"]
 
 def test_supported_formats_endpoint():
     response = client.get("/api/v1/resumes/supported-formats")

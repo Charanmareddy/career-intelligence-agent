@@ -24,9 +24,33 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
     DEFAULT_GEMINI_MODEL: str = "gemini-2.5-flash"
     
-    # Optional Database & Redis settings (Phase 2 readiness)
+    # Database & Redis settings
     DATABASE_URL: str = ""
     REDIS_URL: str = ""
+
+    @property
+    def async_database_url(self) -> str:
+        """Returns async database URL for SQLAlchemy 2.0 async engine."""
+        if self.DATABASE_URL:
+            url = self.DATABASE_URL
+            if url.startswith("postgresql://"):
+                url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+            return url
+        db_file = self.STORAGE_DIR / "career_agent.db"
+        return f"sqlite+aiosqlite:///{db_file.as_posix()}"
+
+    @property
+    def sync_database_url(self) -> str:
+        """Returns sync database URL for Alembic migrations and synchronous tooling."""
+        if self.DATABASE_URL:
+            url = self.DATABASE_URL
+            if "+asyncpg" in url:
+                url = url.replace("+asyncpg", "", 1)
+            elif "+aiosqlite" in url:
+                url = url.replace("+aiosqlite", "", 1)
+            return url
+        db_file = self.STORAGE_DIR / "career_agent.db"
+        return f"sqlite:///{db_file.as_posix()}"
 
     model_config = SettingsConfigDict(
         env_file=".env",
