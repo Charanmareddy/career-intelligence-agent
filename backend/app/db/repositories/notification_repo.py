@@ -55,11 +55,9 @@ class NotificationRepository:
         return list(result.scalars().all())
 
     async def list_user_notifications(self, user_id: Optional[str] = None, limit: int = 20) -> List[NotificationRecord]:
-        stmt = (
-            select(NotificationRecord)
-            .where(NotificationRecord.user_id == user_id)
-            .order_by(NotificationRecord.created_at.desc())
-            .limit(limit)
-        )
+        stmt = select(NotificationRecord)
+        if user_id is not None:
+            stmt = stmt.where(NotificationRecord.user_id == user_id)
+        stmt = stmt.order_by(NotificationRecord.created_at.desc()).limit(limit)
         result = await self.session.execute(stmt)
         return list(result.scalars().all())

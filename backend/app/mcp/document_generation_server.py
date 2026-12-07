@@ -69,7 +69,7 @@ async def generate_tailored_resume(
         all_target_skills = [s.lower() for s in (mandatory + preferred)]
 
         # 1. Candidate Name & Contact
-        name = contact.get("name") or "Candidate"
+        name = contact.get("full_name") or contact.get("name") or "Candidate"
         contact_parts = []
         if contact.get("email"):
             contact_parts.append(contact["email"])
@@ -77,16 +77,18 @@ async def generate_tailored_resume(
             contact_parts.append(contact["phone"])
         if contact.get("location"):
             contact_parts.append(contact["location"])
-        if contact.get("linkedin"):
-            contact_parts.append(contact["linkedin"])
-        if contact.get("github"):
-            contact_parts.append(contact["github"])
+        linkedin = contact.get("linkedin_url") or contact.get("linkedin")
+        if linkedin:
+            contact_parts.append(linkedin)
+        github = contact.get("github_url") or contact.get("github")
+        if github:
+            contact_parts.append(github)
 
         contact_line = " | ".join(contact_parts)
 
         # 2. Tailored Professional Summary (Grounded in real experience & aligned with target role)
-        years = structured.get("total_experience_years", 0)
-        exp_phrase = f"{years} years of" if years > 0 else "foundational"
+        years = structured.get("total_experience_years") or len(experience) * 1.5
+        exp_phrase = f"{years:g} years of" if years > 0 else "foundational"
         tailored_summary = (
             f"Results-oriented {job_record.title} candidate with {exp_phrase} hands-on expertise "
             f"in building robust, production-grade applications. Proven background applying "
@@ -95,12 +97,14 @@ async def generate_tailored_resume(
         )
 
         # 3. Categorized Skills with Target Role Emphasis
-        # Group candidate's genuine skills, prioritizing those matching target JD
+        # Group candidate's genuine skills, supporting both StructuredResume and flexible dict formats
         technical_skills = skills.get("technical_skills", [])
         languages = skills.get("languages", [])
-        frameworks = skills.get("frameworks", [])
-        tools = skills.get("tools_and_platforms", [])
-        ai_tools = skills.get("ai_tools", [])
+        frameworks = skills.get("frameworks_and_libraries") or skills.get("frameworks", [])
+        databases = skills.get("databases", [])
+        cloud_devops = skills.get("cloud_and_devops", [])
+        tools = skills.get("developer_tools") or skills.get("tools_and_platforms", [])
+        ai_tools = skills.get("ai_ml_tools") or skills.get("ai_tools", [])
 
         # Format Markdown Document
         doc_lines = [
@@ -121,6 +125,10 @@ async def generate_tailored_resume(
             doc_lines.append(f"- **Languages:** {', '.join(languages)}")
         if frameworks:
             doc_lines.append(f"- **Frameworks & Libraries:** {', '.join(frameworks)}")
+        if databases:
+            doc_lines.append(f"- **Databases:** {', '.join(databases)}")
+        if cloud_devops:
+            doc_lines.append(f"- **Cloud & DevOps:** {', '.join(cloud_devops)}")
         if tools:
             doc_lines.append(f"- **Tools & Platforms:** {', '.join(tools)}")
 
@@ -131,9 +139,12 @@ async def generate_tailored_resume(
             for exp in experience:
                 role = exp.get("job_title", "Engineer")
                 comp = exp.get("company", "Company")
-                dur = exp.get("duration", "Dates")
+                start = exp.get("start_date") or ""
+                end = exp.get("end_date") or ""
+                dur = exp.get("duration") or (f"{start} - {end}".strip(" -") if (start or end) else "Dates")
                 doc_lines.append(f"### {role} — {comp} ({dur})")
-                for resp in exp.get("responsibilities", []):
+                resps = exp.get("responsibilities_and_achievements") or exp.get("responsibilities", [])
+                for resp in resps:
                     doc_lines.append(f"- {resp}")
 
         # 5. Key Projects (Emphasizing relevant technical grounding)
@@ -141,14 +152,15 @@ async def generate_tailored_resume(
             doc_lines.append("")
             doc_lines.append("## Key Projects")
             for proj in projects:
-                p_name = proj.get("name", "Project")
-                p_tools = proj.get("technologies", [])
+                p_name = proj.get("project_title") or proj.get("name") or "Project"
+                p_tools = proj.get("technologies_used") or proj.get("technologies", [])
                 p_desc = proj.get("description", "")
                 tools_str = f" | *Technologies:* {', '.join(p_tools)}" if p_tools else ""
                 doc_lines.append(f"### {p_name}{tools_str}")
                 if p_desc:
                     doc_lines.append(f"- {p_desc}")
-                for outcome in proj.get("outcomes", []):
+                outcomes = proj.get("key_outcomes") or proj.get("outcomes", [])
+                for outcome in outcomes:
                     doc_lines.append(f"- {outcome}")
 
         # 6. Education
@@ -157,10 +169,12 @@ async def generate_tailored_resume(
             doc_lines.append("## Education")
             for edu in education:
                 deg = edu.get("degree", "Degree")
+                field = edu.get("field_of_study", "")
+                deg_str = f"{deg} in {field}" if field else deg
                 inst = edu.get("institution", "Institution")
                 yr = edu.get("graduation_year", "")
                 yr_str = f" ({yr})" if yr else ""
-                doc_lines.append(f"- **{deg}** — {inst}{yr_str}")
+                doc_lines.append(f"- **{deg_str}** — {inst}{yr_str}")
 
         # 7. Certifications
         if certifications:
@@ -168,7 +182,7 @@ async def generate_tailored_resume(
             doc_lines.append("## Certifications")
             for cert in certifications:
                 c_name = cert.get("name", "Certification")
-                issuer = cert.get("issuer", "")
+                issuer = cert.get("issuing_organization") or cert.get("issuer") or ""
                 iss_str = f" ({issuer})" if issuer else ""
                 doc_lines.append(f"- {c_name}{iss_str}")
 
@@ -211,7 +225,7 @@ async def generate_cover_letter(
 
         structured = resume_record.structured_data or {}
         contact = structured.get("contact_info", {})
-        candidate_name = contact.get("name") or "Candidate"
+        candidate_name = contact.get("full_name") or contact.get("name") or "Candidate"
         contact_email = contact.get("email") or "applicant@example.com"
         contact_phone = contact.get("phone") or ""
 
@@ -219,8 +233,9 @@ async def generate_cover_letter(
         highlight_project = projects[0] if projects else None
         proj_context = ""
         if highlight_project:
-            p_name = highlight_project.get("name", "recent project")
-            p_tech = ", ".join(highlight_project.get("technologies", [])[:3])
+            p_name = highlight_project.get("project_title") or highlight_project.get("name") or "recent project"
+            p_tech_list = highlight_project.get("technologies_used") or highlight_project.get("technologies", [])
+            p_tech = ", ".join(p_tech_list[:3])
             proj_context = f"Most recently, in my work on {p_name}, I applied {p_tech} to deliver measurable engineering outcomes."
 
         cover_letter_text = (

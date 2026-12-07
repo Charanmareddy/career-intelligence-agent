@@ -81,7 +81,35 @@ class ApplicationRepository:
         await self.session.flush()
         return app_record
 
+    async def reject_application(self, application_id: str, reason: str = "") -> ApplicationRecord:
+        """Transitions application to REJECTED when declined by the human reviewer."""
+        app_record = await self.get_by_id(application_id)
+        if not app_record:
+            raise ValueError(f"Application {application_id} not found.")
+
+        app_record.status = "REJECTED"
+        app_record.audit_log_json = list(app_record.audit_log_json) + [{
+            "event": "application_rejected_by_user",
+            "reason": reason or "Declined during human review",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }]
+        await self.session.flush()
+        return app_record
+
     async def list_by_status(self, status: str) -> List[ApplicationRecord]:
-        stmt = select(ApplicationRecord).where(ApplicationRecord.status == status)
+        stmt = (
+            select(ApplicationRecord)
+            .where(ApplicationRecord.status == status)
+            .order_by(ApplicationRecord.created_at.desc())
+        )
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def list_all(self, limit: int = 50) -> List[ApplicationRecord]:
+        stmt = (
+            select(ApplicationRecord)
+            .order_by(ApplicationRecord.created_at.desc())
+            .limit(limit)
+        )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())

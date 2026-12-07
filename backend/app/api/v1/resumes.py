@@ -1,9 +1,13 @@
+import hashlib
+import logging
 import uuid
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, UploadFile, File, HTTPException, status, Body
 from pydantic import BaseModel
 from app.core.config import settings
+from app.db.session import get_db_context
+from app.db.repositories.resume_repo import ResumeRepository
 from app.schemas.resume import ResumeUploadResponse, DocumentExtractionResult
 from app.schemas.structured_resume import StructuredResume
 from app.schemas.ats_scoring import ATSReadinessReport
@@ -12,10 +16,27 @@ from app.services.resume_analysis.extractor import extraction_service
 from app.services.resume_analysis.ats_scoring import ats_scoring_engine
 from app.services.resume_analysis.recommender import recommendation_service
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/resumes", tags=["Resumes"])
 
 class TextParseRequest(BaseModel):
     text: str
+
+
+@router.get("")
+async def list_resumes(limit: int = 50):
+    """Lists uploaded resumes persisted in the database (or backfills from storage)."""
+    async with get_db_context() as session:
+        repo = ResumeRepository(session)
+        records = await repo.list_resumes(limit=limit)
+        items = [{
+            "resume_id": r.id,
+            "filename": r.filename,
+            "file_size_bytes": r.file_size_bytes,
+            "has_structured_data": bool(r.structured_data),
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        } for r in records]
+        return {"count": len(items), "resumes": items}
 
 @router.get("/supported-formats")
 def get_supported_formats():
@@ -78,6 +99,24 @@ async def upload_resume(file: UploadFile = File(...)):
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to persist file: {str(e)}")
 
+    # Persist resume metadata and cleaned text into Phase 2 database
+    file_hash = hashlib.sha256(content).hexdigest()
+    try:
+        async with get_db_context() as session:
+            repo = ResumeRepository(session)
+            await repo.create_resume(
+                resume_id=resume_id,
+                filename=filename,
+                stored_filepath=str(stored_path),
+                file_hash=file_hash,
+                file_size_bytes=file_size,
+                mime_type=file.content_type or "application/octet-stream",
+                cleaned_text=extraction_result.cleaned_text,
+                structured_data={},
+            )
+    except Exception as db_err:
+        logger.warning(f"Database persistence skipped/failed for resume {resume_id}: {db_err}")
+
     return ResumeUploadResponse(
         resume_id=resume_id,
         filename=filename,
@@ -101,9 +140,10 @@ def parse_text_structure(request: TextParseRequest):
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 @router.post("/{resume_id}/extract-structure", response_model=StructuredResume)
-def extract_structure_from_stored_resume(resume_id: str):
+async def extract_structure_from_stored_resume(resume_id: str):
     """
-    Locates an uploaded resume by ID, parses text, and performs structured extraction.
+    Locates an uploaded resume by ID, parses text, performs structured extraction,
+    and persists structured profile data in the Phase 2 database.
     """
     matching_files = list(settings.RESUME_STORAGE_DIR.glob(f"{resume_id}_*"))
     if not matching_files:
@@ -128,6 +168,31 @@ def extract_structure_from_stored_resume(resume_id: str):
                 title="AI & Software Engineer",
                 skills=["Python", "FastAPI", "SQL", "Docker", "PyTorch"]
             )
+
+        # Persist or backfill ResumeRecord with extracted structured_data
+        try:
+            async with get_db_context() as session:
+                repo = ResumeRepository(session)
+                existing = await repo.get_by_id(resume_id)
+                structured_dict = structured.model_dump()
+                if existing:
+                    await repo.update_structured_data(resume_id, structured_dict)
+                else:
+                    file_hash = hashlib.sha256(content).hexdigest()
+                    mime = "application/pdf" if file_path.suffix.lower() == ".pdf" else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    await repo.create_resume(
+                        resume_id=resume_id,
+                        filename=file_path.name.split("_", 1)[-1],
+                        stored_filepath=str(file_path),
+                        file_hash=file_hash,
+                        file_size_bytes=len(content),
+                        mime_type=mime,
+                        cleaned_text=extraction.cleaned_text,
+                        structured_data=structured_dict,
+                    )
+        except Exception as db_err:
+            logger.warning(f"Failed to persist structured_data for {resume_id}: {db_err}")
+
         return structured
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
@@ -137,13 +202,14 @@ def extract_structure_from_stored_resume(resume_id: str):
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 @router.post("/{resume_id}/analyze", response_model=ATSReadinessReport)
-def analyze_resume_ats_readiness(resume_id: str):
+async def analyze_resume_ats_readiness(resume_id: str):
     """
     Performs end-to-end ATS readiness analysis:
     1. Document parsing & text extraction
     2. Structured candidate information extraction
     3. Deterministic 7-category mathematical scoring
     4. Evidence-backed recommendation generation
+    5. Persists analysis results to the database
     """
     matching_files = list(settings.RESUME_STORAGE_DIR.glob(f"{resume_id}_*"))
     if not matching_files:
@@ -172,6 +238,36 @@ def analyze_resume_ats_readiness(resume_id: str):
         report = ats_scoring_engine.evaluate_resume(extraction, structured)
         recs = recommendation_service.generate_recommendations(structured, report)
         report.recommendations = recs
+
+        try:
+            async with get_db_context() as session:
+                repo = ResumeRepository(session)
+                existing = await repo.get_by_id(resume_id)
+                if not existing:
+                    file_hash = hashlib.sha256(content).hexdigest()
+                    mime = "application/pdf" if file_path.suffix.lower() == ".pdf" else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    await repo.create_resume(
+                        resume_id=resume_id,
+                        filename=file_path.name.split("_", 1)[-1],
+                        stored_filepath=str(file_path),
+                        file_hash=file_hash,
+                        file_size_bytes=len(content),
+                        mime_type=mime,
+                        cleaned_text=extraction.cleaned_text,
+                        structured_data=structured.model_dump(),
+                    )
+                await repo.save_analysis(
+                    resume_id=resume_id,
+                    overall_score=report.overall_score,
+                    readiness_level=report.readiness_level,
+                    category_breakdown={k: v.model_dump() for k, v in report.category_breakdown.items()},
+                    summary_strengths=report.summary_strengths,
+                    summary_weaknesses=report.summary_weaknesses,
+                    recommendations=[r.model_dump() for r in report.recommendations],
+                )
+        except Exception as db_err:
+            logger.warning(f"Failed to persist ATS analysis for {resume_id}: {db_err}")
+
         return report
 
     except ValueError as e:

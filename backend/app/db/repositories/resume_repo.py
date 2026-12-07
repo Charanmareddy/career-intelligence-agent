@@ -54,6 +54,19 @@ class ResumeRepository:
         result = await self.session.execute(stmt)
         return result.scalars().first()
 
+    async def list_resumes(self, limit: int = 50) -> List[ResumeRecord]:
+        stmt = select(ResumeRecord).order_by(ResumeRecord.created_at.desc()).limit(limit)
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def update_structured_data(self, resume_id: str, structured_data: dict) -> Optional[ResumeRecord]:
+        record = await self.get_by_id(resume_id)
+        if not record:
+            return None
+        record.structured_data = structured_data
+        await self.session.flush()
+        return record
+
     async def save_analysis(
         self,
         resume_id: str,

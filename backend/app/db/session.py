@@ -8,6 +8,7 @@ Supports both PostgreSQL (+asyncpg) and SQLite (+aiosqlite) with automatic local
 import logging
 from typing import AsyncGenerator
 from contextlib import asynccontextmanager
+from sqlalchemy.pool import NullPool
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -20,19 +21,16 @@ logger = logging.getLogger(__name__)
 
 
 def create_engine_for_url(url: str):
-    connect_args = {}
+    kwargs = {"echo": False, "future": True}
     if url.startswith("sqlite"):
-        connect_args = {"check_same_thread": False}
-    return create_async_engine(
-        url,
-        echo=False,
-        future=True,
-        connect_args=connect_args,
-    )
+        kwargs["connect_args"] = {"check_same_thread": False}
+        kwargs["poolclass"] = NullPool
+    return create_async_engine(url, **kwargs)
 
 
 # Active engine & sessionmaker (re-bound if fallback triggers)
 _active_db_url = settings.async_database_url
+_db_initialized = False
 async_engine = create_engine_for_url(_active_db_url)
 AsyncSessionLocal = async_sessionmaker(
     bind=async_engine,
@@ -42,11 +40,19 @@ AsyncSessionLocal = async_sessionmaker(
 )
 
 
+async def ensure_db_initialized() -> None:
+    """Lazily initializes the database schema if init_db() has not yet run."""
+    global _db_initialized
+    if not _db_initialized:
+        await init_db()
+
+
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
     """
     FastAPI dependency that provides an asynchronous database session per request.
     Rolls back uncommitted transactions on exception and automatically closes.
     """
+    await ensure_db_initialized()
     async with AsyncSessionLocal() as session:
         try:
             yield session
@@ -66,6 +72,7 @@ async def get_db_context() -> AsyncGenerator[AsyncSession, None]:
         async with get_db_context() as session:
             ...
     """
+    await ensure_db_initialized()
     async with AsyncSessionLocal() as session:
         try:
             yield session
@@ -85,7 +92,7 @@ async def init_db() -> None:
     but unreachable (e.g. local service not started), gracefully falls back
     to local SQLite storage so the platform remains fully functional.
     """
-    global async_engine, AsyncSessionLocal, _active_db_url
+    global async_engine, AsyncSessionLocal, _active_db_url, _db_initialized
 
     # Import all models to ensure complete metadata registration
     import app.models  # noqa: F401
@@ -93,6 +100,7 @@ async def init_db() -> None:
     try:
         async with async_engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+        _db_initialized = True
         logger.info(f"Database successfully connected and initialized: {_active_db_url}")
     except (ConnectionError, OSError, Exception) as e:
         if not _active_db_url.startswith("sqlite"):
@@ -117,6 +125,7 @@ async def init_db() -> None:
             )
             async with async_engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
+            _db_initialized = True
             logger.info("Local SQLite database initialized with all tables.")
         else:
             raise
