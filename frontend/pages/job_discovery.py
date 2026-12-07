@@ -17,12 +17,19 @@ st.markdown(
     "deterministic ATS scoring, and identifies top-tier career opportunities."
 )
 
-# Active resume context
+# Active resume context & stored resume lookup
 active_resume_id = st.session_state.get("resume_id", "")
+resumes_res = api_client.list_resumes()
+stored_resumes = resumes_res.get("resumes", []) if isinstance(resumes_res, dict) else []
+
+if not active_resume_id and stored_resumes:
+    active_resume_id = stored_resumes[0]["resume_id"]
+    st.session_state["resume_id"] = active_resume_id
+
 if active_resume_id:
     st.info(f"📋 **Active Candidate Resume ID:** `{active_resume_id}` (Matches will be automatically benchmarked against this resume)")
 else:
-    st.warning("⚠️ No active resume detected in session. You can enter a Resume ID below or upload one in the Resume Analyzer.")
+    st.warning("⚠️ No active resume detected in session. Upload one in the Resume Analyzer or enter a Resume ID below.")
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Search Controls
